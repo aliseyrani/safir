@@ -237,8 +237,14 @@ margin:2px 0 0
 .missedPanel{position:absolute;z-index:30;inset:10px;background:#fff;border:3px solid #9bbbe6;border-radius:20px;padding:22px;box-shadow:0 12px 40px #18345430;display:flex;flex-direction:column;justify-content:center;overflow:auto}
 .missedPanel h2{color:var(--navy);margin:0 0 8px}
 .missedPanel p{color:var(--muted);line-height:1.8;margin:0 0 12px}
-.missedPanel .field{width:100%;margin:10px auto}
+.missedPanel .field{width:100%;margin:10px auto;position:relative}
 .missedPanel .field input{font-size:20px;padding:13px;border:2px solid var(--line);border-radius:12px;width:100%;font-family:inherit}
+.missedCourierResults{display:none;position:absolute;top:100%;right:0;left:0;z-index:50;max-height:230px;overflow-y:auto;background:#fff;border:2px solid var(--blue);border-radius:12px;box-shadow:0 8px 22px #18345425;margin-top:4px}
+.missedCourierResults.show{display:block}
+.missedCourierOption{display:block;width:100%;border:0;border-bottom:1px solid #e8edf4;background:#fff;text-align:right;padding:11px 13px;font:inherit;font-size:17px;color:var(--navy);cursor:pointer}
+.missedCourierOption:last-child{border-bottom:0}
+.missedCourierOption:active,.missedCourierOption:hover{background:#edf5ff}
+.missedCourierEmpty{padding:12px;color:var(--muted);text-align:center}
 .missedActions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
 .missedResult{min-height:26px;margin-top:10px;font-weight:900;line-height:1.8;color:var(--green)}
 @media(max-width:850px){.missedPanel{inset:6px;padding:16px}}
@@ -427,7 +433,7 @@ color:#15753f
 <h2>ثبت سفارش جامانده</h2>
 <p>کد سفارش را وارد یا پیست کنید و نام سفیر را از فهرست انتخاب کنید. سفارش به‌عنوان تحویل‌شده ثبت می‌شود و از فهرست قفسه‌ها خارج خواهد شد.</p>
 <div class="field"><label for="missedOrderInput">کد سفارش</label><input id="missedOrderInput" autocomplete="off" placeholder="کد سفارش را پیست کنید"></div>
-<div class="field"><label for="missedCourierInput">نام سفیر (قابل جست‌وجو)</label><input id="missedCourierInput" list="missedCourierOptions" autocomplete="off" placeholder="نام سفیر را تایپ یا انتخاب کنید"><datalist id="missedCourierOptions"></datalist></div>
+<div class="field"><label for="missedCourierInput">نام سفیر (برای جست‌وجو تایپ کنید)</label><input id="missedCourierInput" autocomplete="off" placeholder="مثلاً فاطمه را تایپ کنید"><div id="missedCourierResults" class="missedCourierResults"></div></div>
 <div class="missedActions">
 <button class="primary" id="missedSubmit" onclick="submitMissedOrder()">ثبت سفارش جامانده</button>
 <button class="secondary" onclick="closeMissedOrder()">انصراف</button>
@@ -1072,21 +1078,48 @@ async function copyOrderCode(value, button) {
   }
 }
 
+let missedSelectedCourierCode = '';
+
+function normalizeCourierSearch(value) {
+  return String(value || '').trim().toLowerCase()
+    .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک');
+}
+
 function renderMissedCourierOptions() {
-  const list = $('missedCourierOptions');
-  if (!list) return;
-  list.innerHTML = '';
-  courierList.forEach(c => {
-    const option = document.createElement('option');
-    option.value = `${c.name} (کد ${c.code})`;
-    list.appendChild(option);
-  });
+  const input = $('missedCourierInput');
+  const results = $('missedCourierResults');
+  if (!input || !results) return;
+  const query = normalizeCourierSearch(input.value);
+  const matches = courierList.filter(c =>
+    normalizeCourierSearch(`${c.name} ${c.code}`).includes(query)
+  );
+  results.innerHTML = '';
+  if (!matches.length) {
+    results.innerHTML = '<div class="missedCourierEmpty">سفیری با این نام پیدا نشد.</div>';
+  } else {
+    matches.slice(0, 40).forEach(c => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'missedCourierOption';
+      option.textContent = `${c.name} (کد ${c.code})`;
+      option.addEventListener('mousedown', e => e.preventDefault());
+      option.addEventListener('click', () => {
+        input.value = `${c.name} (کد ${c.code})`;
+        missedSelectedCourierCode = String(c.code);
+        results.classList.remove('show');
+      });
+      results.appendChild(option);
+    });
+  }
+  results.classList.add('show');
 }
 
 function openMissedOrder() {
   $('missedResult').textContent = '';
   $('missedOrderInput').value = '';
   $('missedCourierInput').value = '';
+  missedSelectedCourierCode = '';
+  $('missedCourierResults').classList.remove('show');
   $('missedPanel').classList.remove('hidden');
   // برای تازه شدن نام سفیرهایی که اخیراً ثبت شده‌اند، فهرست را از شیت می‌خوانیم.
   api('getAppData').then(res => {
@@ -1103,7 +1136,7 @@ function closeMissedOrder() {
 async function submitMissedOrder() {
   const order = norm($('missedOrderInput').value.trim());
   const selected = $('missedCourierInput').value.trim();
-  const courier = courierList.find(c => `${c.name} (کد ${c.code})` === selected);
+  const courier = courierList.find(c => String(c.code) === missedSelectedCourierCode && `${c.name} (کد ${c.code})` === selected);
   if (!order) { $('missedResult').textContent = 'کد سفارش را وارد کنید.'; return; }
   if (!courier) { $('missedResult').textContent = 'لطفاً یک سفیر معتبر را از فهرست انتخاب کنید.'; return; }
   const btn = $('missedSubmit'); btn.disabled = true;
@@ -1161,8 +1194,20 @@ function addOrder() {
 $('missedOrderInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); $('missedCourierInput').focus(); }
 });
+$('missedCourierInput').addEventListener('input', () => {
+  missedSelectedCourierCode = '';
+  renderMissedCourierOptions();
+});
+$('missedCourierInput').addEventListener('focus', () => renderMissedCourierOptions());
+$('missedCourierInput').addEventListener('blur', () => {
+  setTimeout(() => $('missedCourierResults').classList.remove('show'), 150);
+});
 $('missedCourierInput').addEventListener('keydown', e => {
-  if (e.key === 'Enter') { e.preventDefault(); submitMissedOrder(); }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (missedSelectedCourierCode) submitMissedOrder();
+    else { $('missedResult').textContent = 'لطفاً یکی از سفیرهای نمایش‌داده‌شده را انتخاب کنید.'; }
+  }
 });
 
 $('orderInput').addEventListener('keydown', e => {
