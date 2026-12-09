@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="fa" dir="rtl">
 <head>
@@ -159,6 +158,7 @@ min-height:560px;
 align-items:stretch
 }
 .scanCard{
+position:relative;
 display:flex;
 flex-direction:column;
 min-height:0;
@@ -206,6 +206,7 @@ border-radius:8px;
 padding:0 7px;
 margin-right:4px
 }
+.copyOrder{background:#eaf2ff;color:#1769d2;padding:4px 9px;font-size:16px;border-radius:10px;min-width:38px}
 .rm{
 background:#fdeaea;
 color:var(--red);
@@ -233,6 +234,14 @@ color:#855a16;
 margin:2px 0 0
 }
 .scanCard .error{margin:6px 0 0;line-height:1.6;min-height:20px}
+.missedPanel{position:absolute;z-index:30;inset:10px;background:#fff;border:3px solid #9bbbe6;border-radius:20px;padding:22px;box-shadow:0 12px 40px #18345430;display:flex;flex-direction:column;justify-content:center;overflow:auto}
+.missedPanel h2{color:var(--navy);margin:0 0 8px}
+.missedPanel p{color:var(--muted);line-height:1.8;margin:0 0 12px}
+.missedPanel .field{width:100%;margin:10px auto}
+.missedPanel .field input{font-size:20px;padding:13px;border:2px solid var(--line);border-radius:12px;width:100%;font-family:inherit}
+.missedActions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+.missedResult{min-height:26px;margin-top:10px;font-weight:900;line-height:1.8;color:var(--green)}
+@media(max-width:850px){.missedPanel{inset:6px;padding:16px}}
 
 .blueCard{
 border:3px solid var(--blue);
@@ -305,7 +314,8 @@ padding:0 6px;
 margin-right:4px
 }
 .sName .none{color:#a3b0bf;font-weight:400}
-.sCode{direction:ltr;text-align:right;color:#38506b}
+.sCode{direction:ltr;text-align:right;color:#38506b;display:flex;align-items:center;justify-content:space-between;gap:3px;min-width:0}
+.shelfCopy{flex:none;background:#eaf2ff;color:#1769d2;border-radius:6px;padding:1px 5px;font-size:13px;line-height:1.5;min-width:23px}
 .sCode b{
 color:#0d55b5;
 background:#eaf2ff;
@@ -407,7 +417,22 @@ color:#15753f
 
 <div class="countRow">
 <div class="count">تعداد سفارش‌ها: <span id="count">۰</span></div>
+<div class="actions" style="margin:0;gap:6px">
 <button class="secondary" onclick="startRegistration()">＋ ثبت سفیر جدید</button>
+<button class="secondary" onclick="openMissedOrder()">📦 سفارش جامانده</button>
+</div>
+</div>
+
+<div id="missedPanel" class="missedPanel hidden">
+<h2>ثبت سفارش جامانده</h2>
+<p>کد سفارش را وارد یا پیست کنید و نام سفیر را از فهرست انتخاب کنید. سفارش به‌عنوان تحویل‌شده ثبت می‌شود و از فهرست قفسه‌ها خارج خواهد شد.</p>
+<div class="field"><label for="missedOrderInput">کد سفارش</label><input id="missedOrderInput" autocomplete="off" placeholder="کد سفارش را پیست کنید"></div>
+<div class="field"><label for="missedCourierInput">نام سفیر (قابل جست‌وجو)</label><input id="missedCourierInput" list="missedCourierOptions" autocomplete="off" placeholder="نام سفیر را تایپ یا انتخاب کنید"><datalist id="missedCourierOptions"></datalist></div>
+<div class="missedActions">
+<button class="primary" id="missedSubmit" onclick="submitMissedOrder()">ثبت سفارش جامانده</button>
+<button class="secondary" onclick="closeMissedOrder()">انصراف</button>
+</div>
+<div id="missedResult" class="missedResult"></div>
 </div>
 
 <div id="orderList" class="orders"></div>
@@ -556,6 +581,7 @@ let idToken = 0;
 let fullName = '';
 let phone = '';
 let db = [];
+let courierList = [];
 let enginePromise = null;
 let shelf = { items: [], serverNow: 0, fetchedAt: 0 };
 let pagingOn = false;
@@ -693,6 +719,7 @@ function forceLogout(msg) {
   stopStream(regStream); regStream = null;
 
   db = [];
+  courierList = [];
   enginePromise = null;
   shelf = { items: [], serverNow: 0, fetchedAt: 0 };
 
@@ -890,7 +917,15 @@ function renderShelf() {
       const tail = document.createElement('b');
       head.textContent = s.slice(0, -4);
       tail.textContent = s.slice(-4);
-      code.append(head, tail);
+      const codeText = document.createElement('span');
+      codeText.append(head, tail);
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'shelfCopy';
+      copyBtn.textContent = '⧉';
+      copyBtn.title = 'کپی کد سفارش';
+      copyBtn.setAttribute('aria-label', 'کپی کد سفارش');
+      copyBtn.onclick = () => copyOrderCode(s, copyBtn);
+      code.append(codeText, copyBtn);
 
       const min = document.createElement('div');
       min.className = 'sMin';
@@ -955,6 +990,8 @@ async function refreshDatabase() {
     name: c.name,
     descriptors: c.descriptors.map(d => Float32Array.from(d))
   }));
+  courierList = res.courierList || (res.couriers || []).map(c => ({code:c.code,name:c.name}));
+  renderMissedCourierOptions();
 }
 
 function ensureEngine() {
@@ -1006,13 +1043,98 @@ function matchFace(desc) {
   return { best, second };
 }
 
+/* ---------- ابزارهای سفارش جامانده و کپی ---------- */
+function isFinishCode(value) {
+  const raw = String(value || '').trim().replace(/[\u200c\u200f\u200e\s]/g, '');
+  const upper = raw.toUpperCase();
+  if (upper === 'FINISH' || raw === 'فینیش' || raw === 'فینش') return true;
+  // اگر بارکد FINISH با چیدمان صفحه‌کلید فارسی اسکن شود: بهدهسا
+  const persianLayout = {'ب':'f','ه':'i','د':'n','س':'s','ا':'h'};
+  const mapped = Array.from(raw).map(ch => persianLayout[ch] || ch).join('').toUpperCase();
+  return mapped === 'FINISH';
+}
+
+async function copyOrderCode(value, button) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(String(value));
+    } else {
+      const area = document.createElement('textarea');
+      area.value = String(value); area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    const old = button.textContent; button.textContent = '✓';
+    setTimeout(() => { if (button.isConnected) button.textContent = old; }, 900);
+  } catch (e) {
+    $('homeError').textContent = 'کپی خودکار انجام نشد؛ کد سفارش را دستی انتخاب کنید.';
+  }
+}
+
+function renderMissedCourierOptions() {
+  const list = $('missedCourierOptions');
+  if (!list) return;
+  list.innerHTML = '';
+  courierList.forEach(c => {
+    const option = document.createElement('option');
+    option.value = `${c.name} (کد ${c.code})`;
+    list.appendChild(option);
+  });
+}
+
+function openMissedOrder() {
+  $('missedResult').textContent = '';
+  $('missedOrderInput').value = '';
+  $('missedCourierInput').value = '';
+  $('missedPanel').classList.remove('hidden');
+  // برای تازه شدن نام سفیرهایی که اخیراً ثبت شده‌اند، فهرست را از شیت می‌خوانیم.
+  api('getAppData').then(res => {
+    courierList = res.courierList || (res.couriers || []).map(c => ({code:c.code,name:c.name}));
+    renderMissedCourierOptions();
+  }).catch(() => {});
+  setTimeout(() => $('missedOrderInput').focus(), 80);
+}
+
+function closeMissedOrder() {
+  $('missedPanel').classList.add('hidden');
+}
+
+async function submitMissedOrder() {
+  const order = norm($('missedOrderInput').value.trim());
+  const selected = $('missedCourierInput').value.trim();
+  const courier = courierList.find(c => `${c.name} (کد ${c.code})` === selected);
+  if (!order) { $('missedResult').textContent = 'کد سفارش را وارد کنید.'; return; }
+  if (!courier) { $('missedResult').textContent = 'لطفاً یک سفیر معتبر را از فهرست انتخاب کنید.'; return; }
+  const btn = $('missedSubmit'); btn.disabled = true;
+  $('missedResult').textContent = 'در حال ثبت سفارش…';
+  try {
+    const res = await api('saveHandoff', {
+      courierCode: courier.code,
+      orders: [order],
+      method: 'ثبت دستی سفارش جامانده'
+    });
+    if (res.saved > 0) {
+      $('missedResult').textContent = `✓ سفارش ${order} به نام ${res.courierName} ثبت و تحویل‌شده علامت‌گذاری شد.`;
+    } else {
+      $('missedResult').textContent = `این سفارش قبلاً ثبت شده بود. وضعیت قفسه نیز بررسی شد.`;
+    }
+    await fetchShelf();
+    setTimeout(closeMissedOrder, 1800);
+  } catch (e) {
+    $('missedResult').textContent = e.message || 'ثبت سفارش انجام نشد.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------- اسکن سفارش‌ها ---------- */
 
 function addOrder() {
   const v = $('orderInput').value.trim();
   if (!v) return;
 
-  if (v.toUpperCase() === 'FINISH') {
+  if (isFinishCode(v)) {
     if (!orders.length) {
       $('homeError').textContent = 'هنوز سفارشی اسکن نشده است.';
       $('orderInput').value = '';
@@ -1035,6 +1157,13 @@ function addOrder() {
   $('orderInput').value = '';
   $('orderInput').focus();
 }
+
+$('missedOrderInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('missedCourierInput').focus(); }
+});
+$('missedCourierInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); submitMissedOrder(); }
+});
 
 $('orderInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') {
@@ -1071,7 +1200,14 @@ function renderOrders() {
       $('orderInput').focus();
     };
 
-    row.append(text, rm);
+    const cp = document.createElement('button');
+    cp.className = 'copyOrder';
+    cp.textContent = '⧉';
+    cp.title = 'کپی کد سفارش';
+    cp.setAttribute('aria-label', 'کپی کد سفارش');
+    cp.onclick = () => copyOrderCode(s, cp);
+
+    row.append(text, cp, rm);
     $('orderList').append(row);
   });
 
